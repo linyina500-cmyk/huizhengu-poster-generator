@@ -1,0 +1,510 @@
+
+import { CONFIG } from '../constants';
+import { GlobalAssets, Poster, Segment, TextLine, FooterConfig } from '../types';
+
+const getFont = (isBold: boolean, size: number): string => `${isBold ? 'bold' : 'normal'} ${size}px ${CONFIG.fontFamily}`;
+
+const parseTextToSegments = (rawText: string): { isBullet: boolean, segments: Segment[] } => {
+  let isBullet = false;
+  let cleanText = rawText || "";
+  if (cleanText.trim().startsWith('* ') || cleanText.trim().startsWith('- ')) {
+    isBullet = true;
+    cleanText = cleanText.trim().substring(2);
+  }
+  const parts = cleanText.split(/\*\*([^*]+)\*\*/g);
+  let segments: Segment[] = [];
+  parts.forEach((part, index) => {
+    if (!part) return;
+    const isBold = (index % 2 === 1);
+    const numParts = part.split(/([0-9.]+[万亿]?元?%?)/g);
+    numParts.forEach(subPart => {
+      if (!subPart) return;
+      const isNum = /^[0-9.]+[万亿]?元?%?$/.test(subPart);
+      segments.push({
+        text: subPart,
+        bold: isBold || isNum,
+        color: isNum ? CONFIG.primaryColor : CONFIG.textColor,
+        isBulletLine: isBullet
+      });
+    });
+  });
+  return { isBullet, segments };
+};
+
+const measureAndWrap = (ctx: CanvasRenderingContext2D, textLine: string, maxWidth: number, baseFontSize: number, isTitle: boolean = false): TextLine[] => {
+  if (isTitle) {
+    ctx.font = getFont(true, 42);
+    const words = (textLine || "").split('');
+    const lines: TextLine[] = [];
+    let currentLineStr = "";
+    
+    words.forEach(char => {
+      if (ctx.measureText(currentLineStr + char).width > maxWidth - 0.5) {
+        lines.push([{ text: currentLineStr, bold: true, color: '#000000', isBulletLine: false }]);
+        currentLineStr = char;
+      } else {
+        currentLineStr += char;
+      }
+    });
+    if (currentLineStr) {
+        lines.push([{ text: currentLineStr, bold: true, color: '#000000', isBulletLine: false }]);
+    }
+    return lines;
+  }
+
+  const { segments } = parseTextToSegments(textLine);
+  const lines: TextLine[] = [];
+  let currentLine: Segment[] = [];
+  let currentWidth = 0;
+  const indent = (segments.length > 0 && segments[0].isBulletLine) ? 30 : 0;
+  const effectiveWidth = maxWidth - indent - 0.5;
+
+  segments.forEach((seg: Segment) => {
+    ctx.font = getFont(seg.bold, baseFontSize);
+    let remainingText = seg.text;
+    while (remainingText.length > 0) {
+      const segWidth = ctx.measureText(remainingText).width;
+      if (currentWidth + segWidth <= effectiveWidth) {
+        currentLine.push({ ...seg, text: remainingText });
+        currentWidth += segWidth;
+        remainingText = "";
+      } else {
+        let fitCharCount = 0;
+        for (let i = 1; i <= remainingText.length; i++) {
+          const subStr = remainingText.substring(0, i);
+          if (ctx.measureText(subStr).width > effectiveWidth - currentWidth) break;
+          fitCharCount = i;
+        }
+        if (fitCharCount === 0 && currentLine.length === 0) fitCharCount = 1;
+
+        if (fitCharCount > 0) {
+          currentLine.push({ ...seg, text: remainingText.substring(0, fitCharCount) });
+          remainingText = remainingText.substring(fitCharCount);
+        }
+        lines.push([...currentLine] as TextLine);
+        currentLine = [];
+        currentWidth = 0;
+      }
+    }
+  });
+
+  if (currentLine.length > 0) {
+      lines.push([...currentLine] as TextLine);
+  }
+  
+  if (segments.length > 0 && segments[0].isBulletLine && lines.length > 0) {
+    lines[0].isBulletHead = true;
+    for (let i = 1; i < lines.length; i++) lines[i].isBulletBody = true;
+  }
+  return lines;
+};
+
+const drawRoundedRect = (ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radius: number) => {
+  ctx.beginPath(); ctx.moveTo(x + radius, y); ctx.lineTo(x + width - radius, y);
+  ctx.quadraticCurveTo(x + width, y, x + width, y + radius); ctx.lineTo(x + width, y + height - radius);
+  ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height); ctx.lineTo(x + radius, y + height);
+  ctx.quadraticCurveTo(x, y + height, x, y + height - radius); ctx.lineTo(x, y + radius); ctx.quadraticCurveTo(x, y, x + radius, y); ctx.closePath();
+};
+
+const drawHeader = (ctx: CanvasRenderingContext2D, assets: GlobalAssets, sentiment?: string | null) => {
+  const h = 160;
+  ctx.fillStyle = CONFIG.primaryColor;
+  ctx.fillRect(0, 0, CONFIG.canvasWidth, h);
+  ctx.fillStyle = CONFIG.accentColor;
+  ctx.fillRect(0, h, CONFIG.canvasWidth, 6);
+
+  const logoX = CONFIG.padding, logoY = 40;
+  
+  const capsuleText = "数据来自小·程·序：汇诊股";
+  ctx.font = getFont(false, 20);
+  const textMetrics = ctx.measureText(capsuleText);
+  const textWidth = textMetrics.width;
+  const capPadX = 16;
+  const capH = 36;
+  const capW = textWidth + (capPadX * 2);
+  const capX = CONFIG.canvasWidth - CONFIG.padding - capW;
+  const capY = 20;
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+  drawRoundedRect(ctx, capX, capY, capW, capH, capH / 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(capsuleText, capX + capPadX, capY + (capH / 2) + 2);
+  ctx.textBaseline = 'alphabetic';
+
+  if (assets.logoImg) {
+    ctx.save(); ctx.beginPath();
+    ctx.arc(logoX + 40, logoY + 40, 40, 0, Math.PI * 2); ctx.closePath(); ctx.clip();
+    ctx.drawImage(assets.logoImg, logoX, logoY, 80, 80); ctx.restore();
+    ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 3; ctx.stroke();
+  } else {
+    ctx.fillStyle = 'rgba(255,255,255,0.3)'; ctx.beginPath(); ctx.arc(logoX + 40, logoY + 40, 40, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'center';
+    ctx.font = getFont(false, 14); ctx.fillText("上传头像", logoX + 40, logoY + 45);
+  }
+
+  ctx.font = getFont(true, 56); ctx.fillStyle = '#FFFFFF'; ctx.textAlign = 'left';
+  ctx.fillText(CONFIG.appName, logoX + 100, logoY + 60);
+  
+  if (sentiment) {
+      let sentimentText = "";
+      let sentimentColor = "";
+      if (sentiment === 'positive') { sentimentText = "📈 市场情绪：看多 (Bullish)"; sentimentColor = "#FFEB3B"; }
+      else if (sentiment === 'negative') { sentimentText = "📉 市场情绪：看空 (Bearish)"; sentimentColor = "#81D4FA"; }
+      else { sentimentText = "⚖️ 市场情绪：中性 (Neutral)"; sentimentColor = "#E0E0E0"; }
+
+      ctx.font = getFont(true, 24);
+      ctx.fillStyle = sentimentColor;
+      ctx.fillText(sentimentText, logoX + 104, logoY + 95);
+  } else {
+      ctx.font = getFont(false, 24); ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.fillText("AI DRIVEN FINANCIAL REPORT", logoX + 104, logoY + 95);
+  }
+
+  const d = new Date();
+  ctx.textAlign = 'right';
+  ctx.font = getFont(true, 60);
+  ctx.fillStyle = 'rgba(255,255,255,0.2)';
+  ctx.fillText(`${d.getMonth() + 1}/${d.getDate()}`, 710, 110);
+  ctx.font = getFont(false, 24);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillText(`${d.getHours()}:${d.getMinutes().toString().padStart(2, '0')}  星期${"日一二三四五六".charAt(d.getDay())}`, 710, 140);
+};
+
+const drawFooter = (ctx: CanvasRenderingContext2D, startY: number, assets: GlobalAssets, footerConfig: FooterConfig) => {
+  const h = CONFIG.footerHeight;
+  
+  const bgGrad = ctx.createLinearGradient(0, startY, 0, startY + h);
+  bgGrad.addColorStop(0, CONFIG.primaryColor);
+  bgGrad.addColorStop(1, CONFIG.secondaryColor);
+  
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, startY, CONFIG.canvasWidth, h);
+
+  ctx.fillStyle = 'rgba(255, 215, 0, 0.4)';
+  ctx.fillRect(0, startY, CONFIG.canvasWidth, 1);
+  const lineGrad = ctx.createLinearGradient(0, startY, CONFIG.canvasWidth, startY);
+  lineGrad.addColorStop(0, CONFIG.primaryColor);
+  lineGrad.addColorStop(0.5, '#FFE082');
+  lineGrad.addColorStop(1, CONFIG.primaryColor);
+  ctx.fillStyle = lineGrad;
+  ctx.fillRect(0, startY, CONFIG.canvasWidth, 2);
+
+  const leftX = CONFIG.padding;
+  ctx.textAlign = 'left';
+  
+  ctx.font = getFont(true, 34);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.shadowColor = 'rgba(0,0,0,0.2)';
+  ctx.shadowBlur = 2;
+  ctx.shadowOffsetY = 1;
+  ctx.fillText(footerConfig.sloganMain, leftX, startY + 60);
+  ctx.shadowColor = 'transparent';
+
+  ctx.font = getFont(false, 26);
+  ctx.fillStyle = '#FFECB3';
+  ctx.fillText(footerConfig.sloganSub, leftX, startY + 105);
+
+  const searchBoxY = startY + 135;
+  const searchBoxH = 60;
+  const searchBoxW = 380;
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.15)';
+  drawRoundedRect(ctx, leftX, searchBoxY, searchBoxW, searchBoxH, 12);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = getFont(false, 24);
+  ctx.textBaseline = 'middle';
+  const searchIcon = "🔍";
+  ctx.fillText(searchIcon, leftX + 20, searchBoxY + searchBoxH/2 + 2);
+  ctx.font = getFont(true, 24);
+  ctx.fillText(footerConfig.searchText, leftX + 60, searchBoxY + searchBoxH/2 + 2);
+  ctx.textBaseline = 'alphabetic';
+
+  const btnY = searchBoxY + searchBoxH + 25;
+  const btnH = 56;
+  const btnW = 380;
+  
+  const btnGrad = ctx.createLinearGradient(leftX, btnY, leftX + btnW, btnY);
+  btnGrad.addColorStop(0, '#FFFFFF');
+  btnGrad.addColorStop(0.5, '#FFF8E1');
+  btnGrad.addColorStop(1, '#FFFFFF');
+  ctx.fillStyle = btnGrad;
+  drawRoundedRect(ctx, leftX, btnY, btnW, btnH, 28);
+  ctx.fill();
+
+  ctx.fillStyle = CONFIG.primaryColor;
+  ctx.font = getFont(true, 22);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const btnCenterX = leftX + btnW / 2;
+  const btnCenterY = btnY + btnH / 2;
+  ctx.fillText(footerConfig.ctaText + " 👉", btnCenterX, btnCenterY);
+  ctx.textBaseline = 'alphabetic';
+  ctx.textAlign = 'left';
+
+  const imgSize = 160;
+  const imgX = CONFIG.canvasWidth - imgSize - 40;
+  const imgY = startY + (h - imgSize) / 2 - 20;
+  const imgCenterX = imgX + imgSize / 2;
+
+  ctx.save();
+  const glowGrad = ctx.createRadialGradient(imgCenterX, imgY + imgSize/2, imgSize/2 * 0.8, imgCenterX, imgY + imgSize/2, imgSize/2 * 1.5);
+  glowGrad.addColorStop(0, 'rgba(255, 255, 255, 0.25)');
+  glowGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = glowGrad;
+  ctx.fillRect(imgX - 40, imgY - 40, imgSize + 80, imgSize + 80);
+  ctx.restore();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(imgCenterX, imgY + imgSize/2, imgSize/2, 0, Math.PI * 2);
+  ctx.clip();
+  if (footerConfig.showAvatarAtBottom && assets.logoImg) {
+      ctx.drawImage(assets.logoImg, imgX, imgY, imgSize, imgSize);
+  } else if (!footerConfig.showAvatarAtBottom && (assets.processedQrImg || assets.qrImg)) {
+       ctx.fillStyle = '#FFFFFF'; ctx.fillRect(imgX, imgY, imgSize, imgSize);
+       const qr = assets.processedQrImg || assets.qrImg;
+       if(qr) ctx.drawImage(qr, imgX, imgY, imgSize, imgSize);
+  } else {
+      ctx.fillStyle = '#F0F0F0';
+      ctx.fillRect(imgX, imgY, imgSize, imgSize);
+      ctx.fillStyle = '#999';
+      ctx.textAlign = 'center';
+      ctx.font = getFont(false, 20);
+      ctx.fillText(footerConfig.showAvatarAtBottom ? "无头像" : "无二维码", imgCenterX, imgY + imgSize/2);
+  }
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.arc(imgCenterX, imgY + imgSize/2, imgSize/2, 0, Math.PI * 2);
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.stroke();
+
+  const badgeText = footerConfig.avatarLabel;
+  ctx.font = getFont(true, 20);
+  const badgeTextWidth = ctx.measureText(badgeText).width;
+  const badgePaddingX = 16;
+  const badgeIconSize = 14;
+  const badgeIconGap = 6;
+  const badgeH = 34;
+  const badgeW = badgeTextWidth + (badgePaddingX * 2) + badgeIconSize + badgeIconGap;
+  const badgeX = imgCenterX - badgeW / 2;
+  const badgeY = imgY + imgSize + 15;
+
+  const badgeGrad = ctx.createLinearGradient(badgeX, badgeY, badgeX, badgeY + badgeH);
+  badgeGrad.addColorStop(0, '#FFF3E0');
+  badgeGrad.addColorStop(1, '#FFD54F');
+  ctx.fillStyle = badgeGrad;
+  
+  ctx.beginPath();
+  const r = badgeH / 2;
+  ctx.moveTo(badgeX + r, badgeY);
+  ctx.lineTo(badgeX + badgeW - r, badgeY);
+  ctx.arcTo(badgeX + badgeW, badgeY, badgeX + badgeW, badgeY + r, r);
+  ctx.arcTo(badgeX + badgeW, badgeY + badgeH, badgeX + badgeW - r, badgeY + badgeH, r);
+  ctx.lineTo(badgeX + r, badgeY + badgeH);
+  ctx.arcTo(badgeX, badgeY + badgeH, badgeX, badgeY + badgeH - r, r);
+  ctx.arcTo(badgeX, badgeY, badgeX + r, badgeY, r);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = '#FFC107';
+  ctx.stroke();
+
+  const iconX = badgeX + badgePaddingX;
+  const iconY = badgeY + badgeH / 2;
+  
+  ctx.fillStyle = '#B71C1C';
+  ctx.beginPath();
+  ctx.arc(iconX + badgeIconSize/2, iconY, badgeIconSize/2, 0, Math.PI * 2);
+  ctx.fill();
+  
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(iconX + 3, iconY);
+  ctx.lineTo(iconX + 6, iconY + 3);
+  ctx.lineTo(iconX + 11, iconY - 2);
+  ctx.stroke();
+
+  ctx.fillStyle = '#B71C1C';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.font = getFont(true, 18);
+  ctx.fillText(badgeText, iconX + badgeIconSize + badgeIconGap, iconY + 1);
+  
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
+};
+
+export const drawPosterOnCanvas = (canvas: HTMLCanvasElement, poster: Poster, assets: GlobalAssets, footerConfig: FooterConfig) => {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  canvas.width = CONFIG.canvasWidth;
+  canvas.height = poster.canvasHeight || 1200;
+
+  ctx.fillStyle = CONFIG.backgroundColor;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  drawHeader(ctx, assets, poster.sentiment);
+
+  let y = CONFIG.headerHeight + 40;
+  ctx.textAlign = 'left';
+  const contentW = CONFIG.canvasWidth - (CONFIG.padding * 2);
+
+  const cleanText = (poster.content || "").replace(/【?免责声明.*$/s, '').trim();
+  const rawParagraphs = cleanText.split('\n');
+  let titleFound = false;
+
+  rawParagraphs.forEach(para => {
+    if (!para.trim()) {
+      y += 20;
+      return;
+    }
+
+    let isBigTitle = false;
+    if (!titleFound) { isBigTitle = true; titleFound = true; }
+    else { isBigTitle = para.startsWith('【'); }
+
+    const plainPara = para.replace(/\*\*|__|`/g, '');
+    const isMarkdownHeader = /^#{1,6}\s/.test(para);
+    const isHeader = !isBigTitle && (
+      /^([一二三四五六七八九十]+、|[0-9]+\.|[0-9]+、|（[一二三四五六七八九十]+）)/.test(plainPara) ||
+      isMarkdownHeader
+    );
+
+    if (isBigTitle) {
+      const cleanTitle = para.replace(/【|】/g, '').replace(/\*\*/g, '');
+      const lines = measureAndWrap(ctx, cleanTitle, contentW - 20, 42, true);
+      const startY = y + 10;
+      const barHeight = lines.length * 52 - 10;
+      ctx.fillStyle = CONFIG.primaryColor;
+      ctx.fillRect(CONFIG.padding, startY, 8, barHeight);
+
+      lines.forEach((line: TextLine) => {
+        let x = CONFIG.padding + 25;
+        line.forEach((seg: Segment) => {
+          ctx.font = getFont(true, 42);
+          ctx.fillStyle = '#000000';
+          ctx.fillText(seg.text, x, y + 48);
+          x += ctx.measureText(seg.text).width;
+        });
+        y += 52;
+      });
+      y += 40;
+    } else if (isHeader) {
+      y += 30;
+      ctx.fillStyle = CONFIG.primaryColor;
+      ctx.fillRect(CONFIG.padding, y + 6, 6, 26);
+      
+      let headerText = para;
+      if (isMarkdownHeader) {
+        headerText = para.replace(/^#{1,6}\s+/, '').trim();
+      }
+
+      const headerLines = measureAndWrap(ctx, headerText, contentW, 34);
+      headerLines.forEach((line: TextLine) => {
+        let x = CONFIG.padding + 16;
+        line.forEach((seg: Segment) => {
+          ctx.font = getFont(true, 34);
+          ctx.fillStyle = '#111111';
+          ctx.fillText(seg.text, x, y + 30);
+          x += ctx.measureText(seg.text).width;
+        });
+      });
+      y += 40;
+    } else {
+      const bodyLines = measureAndWrap(ctx, para, contentW, 30);
+      bodyLines.forEach((line: TextLine) => {
+        let x = CONFIG.padding;
+        if (line.isBulletHead) {
+          ctx.fillStyle = CONFIG.primaryColor;
+          ctx.beginPath(); ctx.arc(x + 10, y + 18, 4, 0, Math.PI * 2); ctx.fill();
+          x += 30;
+        } else if (line.isBulletBody) x += 30;
+
+        line.forEach((seg: Segment) => {
+          ctx.font = getFont(seg.bold, 30);
+          ctx.fillStyle = seg.color || CONFIG.textColor;
+          ctx.fillText(seg.text, x, y + 20);
+          x += ctx.measureText(seg.text).width;
+        });
+        y += CONFIG.lineHeight;
+      });
+    }
+  });
+
+  y += 20;
+  ctx.font = getFont(false, 22);
+  ctx.fillStyle = '#AAAAAA';
+  const disclaimerLines = measureAndWrap(ctx, CONFIG.disclaimerText, contentW, 22);
+  disclaimerLines.forEach((line: TextLine) => {
+    let x = CONFIG.padding;
+    line.forEach((seg: Segment) => {
+      ctx.fillText(seg.text, x, y);
+      x += ctx.measureText(seg.text).width;
+    });
+    y += 32;
+  });
+
+  drawFooter(ctx, canvas.height - CONFIG.footerHeight, assets, footerConfig);
+};
+
+export const calculatePosterHeight = (poster: Omit<Poster, 'canvasHeight' | 'id' | 'status'>): number => {
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return 1400;
+
+    const contentW = CONFIG.canvasWidth - (CONFIG.padding * 2);
+    const cleanText = (poster.content || "").replace(/【?免责声明.*$/s, '').trim();
+    const rawParagraphs = cleanText.split('\n');
+    let contentTotalH = 0;
+    let titleFound = false;
+
+    rawParagraphs.forEach(para => {
+        if (!para.trim()) {
+            contentTotalH += 20;
+            return;
+        }
+
+        let isBigTitle = false;
+        if (!titleFound) { isBigTitle = true; titleFound = true; }
+        else { isBigTitle = para.startsWith('【'); }
+
+        const plainPara = para.replace(/\*\*|__|`/g, '');
+        const isMarkdownHeader = /^#{1,6}\s/.test(para);
+        const isHeader = !isBigTitle && (
+            /^([一二三四五六七八九十]+、|[0-9]+\.|[0-9]+、|（[一二三四五六七八九十]+）)/.test(plainPara) ||
+            isMarkdownHeader
+        );
+
+        if (isBigTitle) {
+            const cleanTitle = para.replace(/【|】/g, '').replace(/\*\*/g, '');
+            const lines = measureAndWrap(ctx, cleanTitle, contentW - 20, 42, true);
+            contentTotalH += (lines.length * 52) + 40;
+        } else if (isHeader) {
+            contentTotalH += 70;
+        } else {
+            const bodyLines = measureAndWrap(ctx, para, contentW, 30);
+            contentTotalH += bodyLines.length * CONFIG.lineHeight;
+        }
+    });
+
+    const disclaimerLines = measureAndWrap(ctx, CONFIG.disclaimerText, contentW, 22);
+    const disclaimerSectionHeight = 20 + (disclaimerLines.length * 32) + 30;
+
+    const totalHeight = CONFIG.headerHeight + 40 + contentTotalH + disclaimerSectionHeight + CONFIG.footerHeight;
+
+    return Math.ceil(totalHeight);
+};
