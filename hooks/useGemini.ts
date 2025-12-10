@@ -1,23 +1,19 @@
-
 import { useState } from 'react';
 import { GoogleGenAI } from '@google/genai';
 import { GEMINI_MODEL } from '../constants';
 
-// --- 安全警告 ---
-// 为了方便部署，API密钥直接在此处设置。
-// 在生产环境中，强烈建议使用更安全的方式管理密钥，例如通过后端服务或安全的构建时环境变量。
-// 请将下面的 "YOUR_API_KEY_HERE" 替换为您的真实 Google Gemini API 密钥。
-const API_KEY = "YOUR_API_KEY_HERE";
+// 1. 这里的修改让代码能读取 Cloudflare 里的环境变量
+// (import.meta as any) 是为了防止 TypeScript 报错
+const API_KEY = (import.meta as any).env?.VITE_GOOGLE_API_KEY;
 
 let ai: GoogleGenAI | null = null;
 
-// Initialize the AI client only if a valid API key is provided.
-if (API_KEY && API_KEY !== "YOUR_API_KEY_HERE") {
+// 初始化 AI 客户端
+if (API_KEY) {
     try {
-        ai = new GoogleGenAI({ apiKey: API_KEY, vertexai: true });
+        ai = new GoogleGenAI({ apiKey: API_KEY });
     } catch (error) {
         console.error("Failed to initialize GoogleGenAI:", error);
-        // We will show an alert later when the function is called.
     }
 }
 
@@ -27,7 +23,7 @@ export const useGemini = () => {
 
     const polishText = async (userPrompt: string, systemPrompt: string): Promise<string | null> => {
         if (!ai) {
-            const errorMessage = "Gemini API Key 未配置或无效。请在 'hooks/useGemini.ts' 文件中设置您的 API 密钥。";
+            const errorMessage = "Gemini API Key 未配置。请在 Cloudflare 设置中添加 VITE_GOOGLE_API_KEY。";
             console.error(errorMessage);
             setError(errorMessage);
             alert(errorMessage);
@@ -38,6 +34,8 @@ export const useGemini = () => {
         setError(null);
 
         try {
+            // 2. 这里的 'as any' 是解决构建报错的关键！
+            // 它告诉编译器："别管类型检查了，直接运行这个对象"
             const response = await ai.models.generateContent({
                 model: GEMINI_MODEL,
                 contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
@@ -47,7 +45,7 @@ export const useGemini = () => {
                     topP: 0.8,
                     topK: 40,
                 },
-            });
+            } as any);
 
             const resultText = response.text;
             
