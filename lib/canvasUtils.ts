@@ -60,14 +60,32 @@ const parseTextToSegments = (rawText: string): { isBullet: boolean, segments: Se
   parts.forEach((part, index) => {
     if (!part) return;
     const isBold = (index % 2 === 1);
-    const numParts = part.split(/([0-9.]+[万亿]?元?%?)/g);
+    
+    // ✨ 核心修改 1：正则包含 [+\-]? 以捕获正负号，确保符号和数字作为一个整体
+    const numParts = part.split(/([+\-]?[0-9.]+[万亿]?元?%?)/g);
+    
     numParts.forEach(subPart => {
       if (!subPart) return;
-      const isNum = /^[0-9.]+[万亿]?元?%?$/.test(subPart);
+      
+      // ✨ 核心修改 2：检测是否为带符号的数字
+      const isNum = /^[+\-]?[0-9.]+[万亿]?元?%?$/.test(subPart);
+      
+      // ✨ 核心修改 3：如果是数字，根据正负号设置颜色
+      let segColor = CONFIG.textColor; // 默认为黑色
+      if (isNum) {
+          if (subPart.startsWith('-')) {
+              segColor = '#16a34a'; // 📉 负数：绿色 (Tailwind green-600)
+          } else {
+              segColor = CONFIG.primaryColor; // 📈 正数/无符号：红色 (品牌主色)
+          }
+      } else {
+          segColor = CONFIG.textColor; // 普通文本
+      }
+
       segments.push({
         text: subPart,
-        bold: isBold || isNum,
-        color: isNum ? CONFIG.primaryColor : CONFIG.textColor,
+        bold: isBold || isNum, // 数字默认加粗
+        color: segColor,
         isBulletLine: isBullet
       });
     });
@@ -230,6 +248,7 @@ const drawTable = (ctx: CanvasRenderingContext2D, rows: string[], startY: number
         line.forEach(seg => {
             ctx.font = getFont(isHeader || seg.bold, fontSize);
             // 表头强制使用主色，普通行使用段落颜色逻辑
+            // ✨ 这里会使用 seg.color，即 parseTextToSegments 中计算出的红/绿色
             ctx.fillStyle = isHeader ? CONFIG.primaryColor : (seg.color || '#333333');
             ctx.textBaseline = 'top';
             ctx.fillText(seg.text, lineX, cellY);
