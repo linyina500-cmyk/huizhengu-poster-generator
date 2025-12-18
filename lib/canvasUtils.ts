@@ -48,7 +48,8 @@ const parseContentToBlocks = (text: string): ContentBlock[] => {
   return blocks;
 };
 
-const parseTextToSegments = (rawText: string): { isBullet: boolean, segments: Segment[] } => {
+// ✨ 修改 1: 增加 isTable 参数，并修复日期识别
+const parseTextToSegments = (rawText: string, isTable: boolean = false): { isBullet: boolean, segments: Segment[] } => {
   let isBullet = false;
   let cleanText = rawText || "";
   if (cleanText.trim().startsWith('* ') || cleanText.trim().startsWith('- ')) {
@@ -61,19 +62,22 @@ const parseTextToSegments = (rawText: string): { isBullet: boolean, segments: Se
     if (!part) return;
     const isBold = (index % 2 === 1);
     
-    // 正则捕获带正负号的数字
-    const numParts = part.split(/([+\-]?[0-9.]+[万亿]?元?%?)/g);
+    // ✨ 正则优化：优先捕获日期，避免被拆解
+    // 匹配 YYYY-MM-DD 或 YYYY.MM.DD，或者带符号的数字
+    const numParts = part.split(/((?:\d{4}[.-]\d{1,2}[.-]\d{1,2})|[+\-]?[0-9.]+[万亿]?元?%?)/g);
     
     numParts.forEach(subPart => {
       if (!subPart) return;
       
+      // 检测是否为日期
+      const isDate = /^\d{4}[.-]\d{1,2}[.-]\d{1,2}$/.test(subPart);
       // 检测是否为带符号的数字
       const isNum = /^[+\-]?[0-9.]+[万亿]?元?%?$/.test(subPart);
-      // ✨ 修复展示异常：排除日期格式 (例如 2023.10.10 或 2023-10-10)
-      const isDate = /^\d{4}[.-]\d{1,2}[.-]\d{1,2}$/.test(subPart);
       
       let segColor = CONFIG.textColor; // 默认为黑色
-      if (isNum && !isDate) {
+      
+      // ✨ 核心逻辑：只有在表格内 (isTable=true) 且 是数字 且 不是日期 时，才应用红绿涨跌色
+      if (isTable && isNum && !isDate) {
           if (subPart.startsWith('-')) {
               segColor = '#16a34a'; // 📉 负数：绿色
           } else {
@@ -83,7 +87,7 @@ const parseTextToSegments = (rawText: string): { isBullet: boolean, segments: Se
 
       segments.push({
         text: subPart,
-        bold: isBold || (isNum && !isDate), // 数字加粗，日期不加粗
+        bold: isBold || (isNum && !isDate), // 数字默认加粗，日期不加粗
         color: segColor,
         isBulletLine: isBullet
       });
@@ -92,7 +96,8 @@ const parseTextToSegments = (rawText: string): { isBullet: boolean, segments: Se
   return { isBullet, segments };
 };
 
-const measureAndWrap = (ctx: CanvasRenderingContext2D, textLine: string, maxWidth: number, baseFontSize: number, isTitle: boolean = false): TextLine[] => {
+// ✨ 修改 2: 增加 isTable 参数传递
+const measureAndWrap = (ctx: CanvasRenderingContext2D, textLine: string, maxWidth: number, baseFontSize: number, isTitle: boolean = false, isTable: boolean = false): TextLine[] => {
   if (isTitle) {
     ctx.font = getFont(true, 42);
     const words = (textLine || "").split('');
@@ -113,7 +118,8 @@ const measureAndWrap = (ctx: CanvasRenderingContext2D, textLine: string, maxWidt
     return lines;
   }
 
-  const { segments } = parseTextToSegments(textLine);
+  // 传递 isTable 给解析函数
+  const { segments } = parseTextToSegments(textLine, isTable);
   const lines: TextLine[] = [];
   let currentLine: Segment[] = [];
   let currentWidth = 0;
@@ -180,8 +186,8 @@ const drawTable = (ctx: CanvasRenderingContext2D, rows: string[], startY: number
   if (tableData.length === 0 || tableData[0].length === 0) return 0;
 
   const colCount = tableData[0].length;
-  const cellPadding = 16; 
-  const fontSize = 26;    
+  const cellPadding = 16; // 增加一点内边距让表格不那么拥挤
+  const fontSize = 26;    // 表格字体稍微加大
   const lineHeight = 40;
   const colWidth = maxWidth / colCount;
   
@@ -194,27 +200,31 @@ const drawTable = (ctx: CanvasRenderingContext2D, rows: string[], startY: number
   tableData.forEach((row, rowIndex) => {
     const isHeader = rowIndex === 0;
     
+    // ✨ 修改 3：调用 measureAndWrap 时传入 isTable = true
     const rowLayouts = row.map(cellText => {
         const text = cellText || ""; 
-        return measureAndWrap(ctx, text, colWidth - (cellPadding * 2), fontSize);
+        // 最后一个参数 true 表示这是表格内容，需要开启红绿变色
+        return measureAndWrap(ctx, text, colWidth - (cellPadding * 2), fontSize, false, true);
     });
     
+    // 计算当前行的高度：基于内容最多的单元格
     const maxLinesInRow = Math.max(1, ...rowLayouts.map(l => l.length));
     const rowHeight = (maxLinesInRow * lineHeight) + (cellPadding * 2);
 
     // 3. 绘制背景
     if (isHeader) {
-      ctx.fillStyle = 'rgba(208, 47, 47, 0.08)'; 
+      ctx.fillStyle = 'rgba(208, 47, 47, 0.08)'; // 表头淡红背景
       ctx.fillRect(CONFIG.padding, currentY, maxWidth, rowHeight);
     } else if (rowIndex % 2 === 0) {
-       ctx.fillStyle = 'rgba(0, 0, 0, 0.02)';
+       ctx.fillStyle = 'rgba(0, 0, 0, 0.02)'; // 偶数行极淡灰背景
        ctx.fillRect(CONFIG.padding, currentY, maxWidth, rowHeight);
     }
 
     // 4. 绘制边框
     ctx.strokeStyle = '#E0E0E0';
     ctx.lineWidth = 1;
-    ctx.strokeRect(CONFIG.padding, currentY, maxWidth, rowHeight);
+    ctx.strokeRect(CONFIG.padding, currentY, maxWidth, rowHeight); // 外框
+    // 竖线
     for (let i = 1; i < colCount; i++) {
         ctx.beginPath();
         ctx.moveTo(CONFIG.padding + (i * colWidth), currentY);
@@ -222,11 +232,12 @@ const drawTable = (ctx: CanvasRenderingContext2D, rows: string[], startY: number
         ctx.stroke();
     }
 
-    // 5. 绘制文字
+    // 5. 绘制文字 (渲染 measureAndWrap 返回的 Segments)
     rowLayouts.forEach((cellLines, colIndex) => {
       const cellX = CONFIG.padding + (colIndex * colWidth) + cellPadding;
-      let cellY = currentY + cellPadding;
+      let cellY = currentY + cellPadding; // 初始文字Y坐标
       
+      // 垂直居中优化：如果当前单元格行数少于最大行数
       if (cellLines.length < maxLinesInRow) {
           const contentHeight = cellLines.length * lineHeight;
           const totalContentHeight = maxLinesInRow * lineHeight;
@@ -235,6 +246,7 @@ const drawTable = (ctx: CanvasRenderingContext2D, rows: string[], startY: number
 
       cellLines.forEach((line) => {
         let lineX = cellX;
+        // 如果是表头，文字居中
         if (isHeader) {
             const lineWidth = line.reduce((acc, seg) => acc + ctx.measureText(seg.text).width, 0);
             lineX = CONFIG.padding + (colIndex * colWidth) + (colWidth - lineWidth) / 2;
@@ -242,6 +254,7 @@ const drawTable = (ctx: CanvasRenderingContext2D, rows: string[], startY: number
 
         line.forEach(seg => {
             ctx.font = getFont(isHeader || seg.bold, fontSize);
+            // 表头强制使用主色，普通行使用 seg.color (红/绿/黑)
             ctx.fillStyle = isHeader ? CONFIG.primaryColor : (seg.color || '#333333');
             ctx.textBaseline = 'top';
             ctx.fillText(seg.text, lineX, cellY);
