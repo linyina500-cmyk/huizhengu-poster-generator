@@ -61,30 +61,29 @@ const parseTextToSegments = (rawText: string): { isBullet: boolean, segments: Se
     if (!part) return;
     const isBold = (index % 2 === 1);
     
-    // ✨ 核心修改 1：正则包含 [+\-]? 以捕获正负号，确保符号和数字作为一个整体
+    // 正则捕获带正负号的数字
     const numParts = part.split(/([+\-]?[0-9.]+[万亿]?元?%?)/g);
     
     numParts.forEach(subPart => {
       if (!subPart) return;
       
-      // ✨ 核心修改 2：检测是否为带符号的数字
+      // 检测是否为带符号的数字
       const isNum = /^[+\-]?[0-9.]+[万亿]?元?%?$/.test(subPart);
+      // ✨ 修复展示异常：排除日期格式 (例如 2023.10.10 或 2023-10-10)
+      const isDate = /^\d{4}[.-]\d{1,2}[.-]\d{1,2}$/.test(subPart);
       
-      // ✨ 核心修改 3：如果是数字，根据正负号设置颜色
       let segColor = CONFIG.textColor; // 默认为黑色
-      if (isNum) {
+      if (isNum && !isDate) {
           if (subPart.startsWith('-')) {
-              segColor = '#16a34a'; // 📉 负数：绿色 (Tailwind green-600)
+              segColor = '#16a34a'; // 📉 负数：绿色
           } else {
-              segColor = CONFIG.primaryColor; // 📈 正数/无符号：红色 (品牌主色)
+              segColor = CONFIG.primaryColor; // 📈 正数/无符号：红色
           }
-      } else {
-          segColor = CONFIG.textColor; // 普通文本
       }
 
       segments.push({
         text: subPart,
-        bold: isBold || isNum, // 数字默认加粗
+        bold: isBold || (isNum && !isDate), // 数字加粗，日期不加粗
         color: segColor,
         isBulletLine: isBullet
       });
@@ -181,43 +180,41 @@ const drawTable = (ctx: CanvasRenderingContext2D, rows: string[], startY: number
   if (tableData.length === 0 || tableData[0].length === 0) return 0;
 
   const colCount = tableData[0].length;
-  const cellPadding = 16; // 增加一点内边距让表格不那么拥挤
-  const fontSize = 26;    // 表格字体稍微加大
+  const cellPadding = 16; 
+  const fontSize = 26;    
   const lineHeight = 40;
   const colWidth = maxWidth / colCount;
   
   let currentY = startY;
 
+  // 保存 Context 状态，防止 TextBaseline 污染外部
+  ctx.save();
+
   // 2. 绘制每一行
   tableData.forEach((row, rowIndex) => {
     const isHeader = rowIndex === 0;
     
-    // ✨ 核心优化：使用 measureAndWrap 解析每个单元格的内容
-    // 这样单元格内就能支持 **加粗** 和 数字变色 了！
     const rowLayouts = row.map(cellText => {
-        // 如果数据列不够，用空字符串补齐
         const text = cellText || ""; 
         return measureAndWrap(ctx, text, colWidth - (cellPadding * 2), fontSize);
     });
     
-    // 计算当前行的高度：基于内容最多的单元格
     const maxLinesInRow = Math.max(1, ...rowLayouts.map(l => l.length));
     const rowHeight = (maxLinesInRow * lineHeight) + (cellPadding * 2);
 
     // 3. 绘制背景
     if (isHeader) {
-      ctx.fillStyle = 'rgba(208, 47, 47, 0.08)'; // 表头淡红背景
+      ctx.fillStyle = 'rgba(208, 47, 47, 0.08)'; 
       ctx.fillRect(CONFIG.padding, currentY, maxWidth, rowHeight);
     } else if (rowIndex % 2 === 0) {
-       ctx.fillStyle = 'rgba(0, 0, 0, 0.02)'; // 偶数行极淡灰背景
+       ctx.fillStyle = 'rgba(0, 0, 0, 0.02)';
        ctx.fillRect(CONFIG.padding, currentY, maxWidth, rowHeight);
     }
 
     // 4. 绘制边框
     ctx.strokeStyle = '#E0E0E0';
     ctx.lineWidth = 1;
-    ctx.strokeRect(CONFIG.padding, currentY, maxWidth, rowHeight); // 外框
-    // 竖线
+    ctx.strokeRect(CONFIG.padding, currentY, maxWidth, rowHeight);
     for (let i = 1; i < colCount; i++) {
         ctx.beginPath();
         ctx.moveTo(CONFIG.padding + (i * colWidth), currentY);
@@ -225,12 +222,11 @@ const drawTable = (ctx: CanvasRenderingContext2D, rows: string[], startY: number
         ctx.stroke();
     }
 
-    // 5. 绘制文字 (渲染 measureAndWrap 返回的 Segments)
+    // 5. 绘制文字
     rowLayouts.forEach((cellLines, colIndex) => {
       const cellX = CONFIG.padding + (colIndex * colWidth) + cellPadding;
-      let cellY = currentY + cellPadding; // 初始文字Y坐标
+      let cellY = currentY + cellPadding;
       
-      // 垂直居中优化：如果当前单元格行数少于最大行数
       if (cellLines.length < maxLinesInRow) {
           const contentHeight = cellLines.length * lineHeight;
           const totalContentHeight = maxLinesInRow * lineHeight;
@@ -239,7 +235,6 @@ const drawTable = (ctx: CanvasRenderingContext2D, rows: string[], startY: number
 
       cellLines.forEach((line) => {
         let lineX = cellX;
-        // 如果是表头，文字居中
         if (isHeader) {
             const lineWidth = line.reduce((acc, seg) => acc + ctx.measureText(seg.text).width, 0);
             lineX = CONFIG.padding + (colIndex * colWidth) + (colWidth - lineWidth) / 2;
@@ -247,8 +242,6 @@ const drawTable = (ctx: CanvasRenderingContext2D, rows: string[], startY: number
 
         line.forEach(seg => {
             ctx.font = getFont(isHeader || seg.bold, fontSize);
-            // 表头强制使用主色，普通行使用段落颜色逻辑
-            // ✨ 这里会使用 seg.color，即 parseTextToSegments 中计算出的红/绿色
             ctx.fillStyle = isHeader ? CONFIG.primaryColor : (seg.color || '#333333');
             ctx.textBaseline = 'top';
             ctx.fillText(seg.text, lineX, cellY);
@@ -260,6 +253,8 @@ const drawTable = (ctx: CanvasRenderingContext2D, rows: string[], startY: number
 
     currentY += rowHeight;
   });
+
+  ctx.restore(); // 恢复 Context
 
   return currentY - startY; 
 };
@@ -601,15 +596,17 @@ export const drawPosterOnCanvas = (canvas: HTMLCanvasElement, poster: Poster, as
       const bodyLines = measureAndWrap(ctx, para, contentW, 30);
       bodyLines.forEach((line: TextLine) => {
         let x = CONFIG.padding;
+        // ✨ 修复标注歪行：将圆点 Y 坐标从 y+18 调整为 y+12，使其视觉居中
         if (line.isBulletHead) {
           ctx.fillStyle = CONFIG.primaryColor;
-          ctx.beginPath(); ctx.arc(x + 10, y + 18, 4, 0, Math.PI * 2); ctx.fill();
+          ctx.beginPath(); ctx.arc(x + 10, y + 12, 4, 0, Math.PI * 2); ctx.fill();
           x += 30;
         } else if (line.isBulletBody) x += 30;
 
         line.forEach((seg: Segment) => {
           ctx.font = getFont(seg.bold, 30);
           ctx.fillStyle = seg.color || CONFIG.textColor;
+          ctx.textBaseline = 'alphabetic'; // 确保基线正确
           ctx.fillText(seg.text, x, y + 20);
           x += ctx.measureText(seg.text).width;
         });
