@@ -1,8 +1,41 @@
-
 import { CONFIG } from '../constants';
 import { GlobalAssets, Poster, Segment, TextLine, FooterConfig } from '../types';
 
+// ✨ 新增：内容块类型定义
+type ContentBlock = 
+  | { type: 'text'; content: string } 
+  | { type: 'table'; rows: string[] };
+
 const getFont = (isBold: boolean, size: number): string => `${isBold ? 'bold' : 'normal'} ${size}px ${CONFIG.fontFamily}`;
+
+// ✨ 新增：将文本解析为块（文本块或表格块）
+const parseContentToBlocks = (text: string): ContentBlock[] => {
+  const lines = text.split('\n');
+  const blocks: ContentBlock[] = [];
+  let currentTable: string[] = [];
+
+  lines.forEach((line) => {
+    // 简单的 Markdown 表格判断：以 | 开头并以 | 结尾
+    if (line.trim().startsWith('|') && line.trim().endsWith('|')) {
+      currentTable.push(line);
+    } else {
+      // 如果之前有正在收集的表格行，先归档
+      if (currentTable.length > 0) {
+        blocks.push({ type: 'table', rows: [...currentTable] });
+        currentTable = [];
+      }
+      // 添加普通文本行
+      blocks.push({ type: 'text', content: line });
+    }
+  });
+
+  // 处理末尾可能的表格
+  if (currentTable.length > 0) {
+    blocks.push({ type: 'table', rows: [...currentTable] });
+  }
+
+  return blocks;
+};
 
 const parseTextToSegments = (rawText: string): { isBullet: boolean, segments: Segment[] } => {
   let isBullet = false;
@@ -97,6 +130,103 @@ const measureAndWrap = (ctx: CanvasRenderingContext2D, textLine: string, maxWidt
     for (let i = 1; i < lines.length; i++) lines[i].isBulletBody = true;
   }
   return lines;
+};
+
+// ✨ 新增：绘制表格函数
+const drawTable = (ctx: CanvasRenderingContext2D, rows: string[], startY: number, maxWidth: number): number => {
+  if (rows.length === 0) return 0;
+
+  // 1. 解析表格数据，过滤分隔行 (|---|---|)
+  const tableData = rows
+    .filter(row => !row.includes('---')) 
+    .map(row => 
+      row.split('|')
+         .map(cell => cell.trim())
+         .filter((_, i, arr) => i !== 0 && i !== arr.length - 1) // 去掉 Markdown 表格首尾的空元素
+    );
+
+  if (tableData.length === 0 || tableData[0].length === 0) return 0;
+
+  const colCount = tableData[0].length;
+  const cellPadding = 12;
+  const fontSize = 24;
+  const lineHeight = 36;
+  const colWidth = maxWidth / colCount;
+  
+  let currentY = startY;
+
+  // 2. 绘制每一行
+  tableData.forEach((row, rowIndex) => {
+    const isHeader = rowIndex === 0;
+    
+    // 计算当前行的高度：基于内容最多的单元格（简单的自动换行）
+    let maxLinesInRow = 1;
+    const rowContent: string[][] = []; 
+
+    row.forEach(cellText => {
+      ctx.font = getFont(isHeader, fontSize);
+      const words = cellText.split('');
+      let lines: string[] = [];
+      let currentLine = "";
+      
+      const maxTextWidth = colWidth - (cellPadding * 2);
+
+      words.forEach(char => {
+        if (ctx.measureText(currentLine + char).width > maxTextWidth) {
+          lines.push(currentLine);
+          currentLine = char;
+        } else {
+          currentLine += char;
+        }
+      });
+      if (currentLine) lines.push(currentLine);
+      if (lines.length === 0) lines.push(""); 
+      
+      rowContent.push(lines);
+      if (lines.length > maxLinesInRow) maxLinesInRow = lines.length;
+    });
+
+    const rowHeight = (maxLinesInRow * lineHeight) + (cellPadding * 2);
+
+    // 3. 绘制背景 (表头加深色背景，偶数行加淡色背景)
+    if (isHeader) {
+      ctx.fillStyle = 'rgba(208, 47, 47, 0.1)'; 
+      ctx.fillRect(CONFIG.padding, currentY, maxWidth, rowHeight);
+    } else if (rowIndex % 2 === 0) {
+       ctx.fillStyle = 'rgba(0, 0, 0, 0.02)';
+       ctx.fillRect(CONFIG.padding, currentY, maxWidth, rowHeight);
+    }
+
+    // 4. 绘制边框
+    ctx.strokeStyle = '#E0E0E0';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(CONFIG.padding, currentY, maxWidth, rowHeight); // 外框
+    // 竖线
+    for (let i = 1; i < colCount; i++) {
+        ctx.beginPath();
+        ctx.moveTo(CONFIG.padding + (i * colWidth), currentY);
+        ctx.lineTo(CONFIG.padding + (i * colWidth), currentY + rowHeight);
+        ctx.stroke();
+    }
+
+    // 5. 绘制文字
+    ctx.fillStyle = isHeader ? CONFIG.primaryColor : '#333333';
+    ctx.font = getFont(isHeader, fontSize);
+    ctx.textBaseline = 'top';
+    
+    rowContent.forEach((lines, colIndex) => {
+      const cellX = CONFIG.padding + (colIndex * colWidth) + cellPadding;
+      const cellY = currentY + cellPadding;
+      
+      lines.forEach((line, lineIdx) => {
+        ctx.fillText(line, cellX, cellY + (lineIdx * lineHeight));
+      });
+    });
+
+    currentY += rowHeight;
+  });
+
+  return currentY - startY; 
 };
 
 const drawRoundedRect = (ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number, radius: number) => {
@@ -347,6 +477,7 @@ const drawFooter = (ctx: CanvasRenderingContext2D, startY: number, assets: Globa
   ctx.textBaseline = 'alphabetic';
 };
 
+// ✨ 修改：drawPosterOnCanvas 现在支持表格
 export const drawPosterOnCanvas = (canvas: HTMLCanvasElement, poster: Poster, assets: GlobalAssets, footerConfig: FooterConfig) => {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -364,10 +495,21 @@ export const drawPosterOnCanvas = (canvas: HTMLCanvasElement, poster: Poster, as
   const contentW = CONFIG.canvasWidth - (CONFIG.padding * 2);
 
   const cleanText = (poster.content || "").replace(/【?免责声明.*$/s, '').trim();
-  const rawParagraphs = cleanText.split('\n');
+  
+  // 使用新的解析逻辑
+  const blocks = parseContentToBlocks(cleanText);
   let titleFound = false;
 
-  rawParagraphs.forEach(para => {
+  blocks.forEach(block => {
+    // 1. 处理表格
+    if (block.type === 'table') {
+        const tableHeight = drawTable(ctx, block.rows, y, contentW);
+        y += tableHeight + 40; // 表格后留白
+        return;
+    }
+
+    // 2. 处理普通文本 (原有逻辑)
+    const para = block.content;
     if (!para.trim()) {
       y += 20;
       return;
@@ -461,6 +603,7 @@ export const drawPosterOnCanvas = (canvas: HTMLCanvasElement, poster: Poster, as
   drawFooter(ctx, canvas.height - CONFIG.footerHeight, assets, footerConfig);
 };
 
+// ✨ 修改：calculatePosterHeight 增加表格高度计算
 export const calculatePosterHeight = (poster: Omit<Poster, 'canvasHeight' | 'id' | 'status'>): number => {
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d');
@@ -468,11 +611,22 @@ export const calculatePosterHeight = (poster: Omit<Poster, 'canvasHeight' | 'id'
 
     const contentW = CONFIG.canvasWidth - (CONFIG.padding * 2);
     const cleanText = (poster.content || "").replace(/【?免责声明.*$/s, '').trim();
-    const rawParagraphs = cleanText.split('\n');
+    
+    // 使用新的解析逻辑
+    const blocks = parseContentToBlocks(cleanText);
     let contentTotalH = 0;
     let titleFound = false;
 
-    rawParagraphs.forEach(para => {
+    blocks.forEach(block => {
+        // 1. 表格高度
+        if (block.type === 'table') {
+            const tableH = drawTable(ctx, block.rows, 0, contentW); // 模拟绘制算高度
+            contentTotalH += tableH + 40;
+            return;
+        }
+
+        // 2. 文本高度 (原有逻辑)
+        const para = block.content;
         if (!para.trim()) {
             contentTotalH += 20;
             return;
