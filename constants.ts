@@ -13,7 +13,7 @@ export const CONFIG = {
   textColor: '#222222',
   lineHeight: 52,
   fontFamily: '"PingFang SC", "Microsoft YaHei", "Helvetica Neue", sans-serif',
-  appName: "汇诊股",
+  appName: "天天精选股",
   disclaimerText: "免责声明：内容由 AI 生成，仅供参考，不构成投资建议，据此操作风险自担。",
   defaultSloganMain: "复杂数据 AI 读 · 投资机会早知道",
   defaultSloganSub: "AI 诊股 | 研报精炼 | 资金监测",
