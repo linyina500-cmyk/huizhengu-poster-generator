@@ -428,13 +428,15 @@ const drawFooter = (ctx: CanvasRenderingContext2D, startY: number, assets: Globa
   const imgY = startY + (h - imgSize) / 2 - 20;
   const imgCenterX = imgX + imgSize / 2;
 
-  ctx.save();
-  const glowGrad = ctx.createRadialGradient(imgCenterX, imgY + imgSize/2, imgSize/2 * 0.8, imgCenterX, imgY + imgSize/2, imgSize/2 * 1.5);
-  glowGrad.addColorStop(0, 'rgba(255, 255, 255, 0.25)');
-  glowGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = glowGrad;
-  ctx.fillRect(imgX - 40, imgY - 40, imgSize + 80, imgSize + 80);
-  ctx.restore();
+  if (footerConfig.showAvatarAtBottom) {
+    ctx.save();
+    const glowGrad = ctx.createRadialGradient(imgCenterX, imgY + imgSize/2, imgSize/2 * 0.8, imgCenterX, imgY + imgSize/2, imgSize/2 * 1.5);
+    glowGrad.addColorStop(0, 'rgba(255, 255, 255, 0.25)');
+    glowGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = glowGrad;
+    ctx.fillRect(imgX - 40, imgY - 40, imgSize + 80, imgSize + 80);
+    ctx.restore();
+  }
 
   ctx.save();
   ctx.beginPath();
