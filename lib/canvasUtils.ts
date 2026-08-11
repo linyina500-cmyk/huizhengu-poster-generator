@@ -288,7 +288,7 @@ const drawHeader = (ctx: CanvasRenderingContext2D, assets: GlobalAssets, sentime
 
   const logoX = CONFIG.padding, logoY = 40;
   
-  const capsuleText = "数据来自公·众·号：天天精选股";
+  const capsuleText = "数据来自公众号：A股研报局";
   ctx.font = getFont(false, 20);
   const textMetrics = ctx.measureText(capsuleText);
   const textWidth = textMetrics.width;
