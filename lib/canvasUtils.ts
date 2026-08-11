@@ -438,14 +438,29 @@ const drawFooter = (ctx: CanvasRenderingContext2D, startY: number, assets: Globa
 
   ctx.save();
   ctx.beginPath();
-  ctx.arc(imgCenterX, imgY + imgSize/2, imgSize/2, 0, Math.PI * 2);
+  if (footerConfig.showAvatarAtBottom) {
+    ctx.arc(imgCenterX, imgY + imgSize/2, imgSize/2, 0, Math.PI * 2);
+  } else {
+    ctx.rect(imgX, imgY, imgSize, imgSize);
+  }
   ctx.clip();
   if (footerConfig.showAvatarAtBottom && assets.logoImg) {
       ctx.drawImage(assets.logoImg, imgX, imgY, imgSize, imgSize);
   } else if (!footerConfig.showAvatarAtBottom && (assets.processedQrImg || assets.qrImg)) {
        ctx.fillStyle = '#FFFFFF'; ctx.fillRect(imgX, imgY, imgSize, imgSize);
        const qr = assets.processedQrImg || assets.qrImg;
-       if(qr) ctx.drawImage(qr, imgX, imgY, imgSize, imgSize);
+       if (qr) {
+         const qrPadding = 8;
+         const sourceWidth = qr.naturalWidth || qr.width || 1;
+         const sourceHeight = qr.naturalHeight || qr.height || 1;
+         const maxQrSize = imgSize - (qrPadding * 2);
+         const scale = Math.min(maxQrSize / sourceWidth, maxQrSize / sourceHeight);
+         const drawWidth = sourceWidth * scale;
+         const drawHeight = sourceHeight * scale;
+         const drawX = imgX + (imgSize - drawWidth) / 2;
+         const drawY = imgY + (imgSize - drawHeight) / 2;
+         ctx.drawImage(qr, drawX, drawY, drawWidth, drawHeight);
+       }
   } else {
       ctx.fillStyle = '#F0F0F0';
       ctx.fillRect(imgX, imgY, imgSize, imgSize);
@@ -457,7 +472,11 @@ const drawFooter = (ctx: CanvasRenderingContext2D, startY: number, assets: Globa
   ctx.restore();
 
   ctx.beginPath();
-  ctx.arc(imgCenterX, imgY + imgSize/2, imgSize/2, 0, Math.PI * 2);
+  if (footerConfig.showAvatarAtBottom) {
+    ctx.arc(imgCenterX, imgY + imgSize/2, imgSize/2, 0, Math.PI * 2);
+  } else {
+    ctx.rect(imgX, imgY, imgSize, imgSize);
+  }
   ctx.lineWidth = 4;
   ctx.strokeStyle = '#FFFFFF';
   ctx.stroke();
